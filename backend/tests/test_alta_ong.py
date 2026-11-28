@@ -5,18 +5,14 @@ import responses
 
 from app.core.config import get_settings
 from app.core.security import verify_password
-from app.integrations.nacional import NacionalError
 from app.models import Ong, Rol
 from app.schemas.api import AltaOngIn
 from app.services.alta_ong import AltaOngError, alta_ong, normalizar_cuit
 from tests.conftest import mock_bonita_alta_ong, mock_login
 
-RUBROS = [{"tipo_recurso": "PARAMEDICO", "cantidad_total": 4}, {"tipo_recurso": "RACION_ALIMENTO", "cantidad_total": 0}]
-
-
 def _datos(**kw) -> AltaOngIn:
     base = dict(ong_nombre="Techo Digno", cuit="30-71234567-8", nombre="Ana Paz", username="ong.techo",
-                password="secreto123", rubros=RUBROS)
+                password="secreto123")
     base.update(kw)
     return AltaOngIn(**base)
 
@@ -31,15 +27,14 @@ def _ongs(factory):
 
 
 @responses.activate
-def test_alta_ok_crea_en_los_tres_sistemas(seeded, nacional):
+def test_alta_ok_crea_en_bonita_y_en_la_app_sin_llamar_a_la_nacional(seeded):
     mock_bonita_alta_ong()
     with seeded() as s:
-        u = alta_ong(s, get_settings(), nacional, _datos())
+        u = alta_ong(s, get_settings(), _datos())
         assert u.rol == Rol.ONG
         assert u.ong.cuit == "30-71234567-8"
         assert verify_password("secreto123", u.password_hash)
-    assert nacional.ongs_registradas[0]["cuit"] == "30-71234567-8"
-    assert nacional.inventarios["30-71234567-8"] == RUBROS
+    assert all("nacional" not in c.request.url for c in responses.calls)  # solo Bonita habla con la Nacional
     assert json.loads(_llamadas("POST", "/API/identity/user")[0].request.body)["password"] == "bpm"
     assert json.loads(_llamadas("POST", "/API/identity/membership")[0].request.body) == {
         "user_id": "77", "group_id": "5", "role_id": "3"}
@@ -47,20 +42,19 @@ def test_alta_ok_crea_en_los_tres_sistemas(seeded, nacional):
 
 
 @responses.activate
-def test_duplicado_local_no_llama_a_nadie(seeded, nacional):
+def test_duplicado_local_no_llama_a_nadie(seeded):
     with seeded() as s:
         with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos(username="ong.cruzroja"))
+            alta_ong(s, get_settings(), _datos(username="ong.cruzroja"))
     assert e.value.status == 409
     assert len(responses.calls) == 0
-    assert nacional.ongs_registradas == []
 
 
 @responses.activate
-def test_cuit_sin_guiones_se_normaliza_y_detecta_duplicado(seeded, nacional):
+def test_cuit_sin_guiones_se_normaliza_y_detecta_duplicado(seeded):
     with seeded() as s:
         with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos(cuit="30546665445"))
+            alta_ong(s, get_settings(), _datos(cuit="30546665445"))
     assert e.value.status == 409
     assert normalizar_cuit("30712345678") == "30-71234567-8"
     with pytest.raises(AltaOngError) as e2:
@@ -69,74 +63,20 @@ def test_cuit_sin_guiones_se_normaliza_y_detecta_duplicado(seeded, nacional):
 
 
 @responses.activate
-def test_usuario_ya_existe_en_bonita(seeded, nacional):
+def test_usuario_ya_existe_en_bonita(seeded):
     mock_bonita_alta_ong(usuario_existente=[{"id": "9"}])
     with seeded() as s:
         with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
+            alta_ong(s, get_settings(), _datos())
     assert e.value.status == 409
     assert _llamadas("POST", "/API/identity/user") == []
-    assert nacional.ongs_registradas == []
 
 
 @responses.activate
-def test_bonita_login_falla_no_crea_nada(seeded, nacional):
+def test_bonita_login_falla_no_crea_nada(seeded):
     mock_login(status=401)
     with seeded() as s:
         with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
+            alta_ong(s, get_settings(), _datos())
     assert e.value.status == 503
-    assert nacional.ongs_registradas == []
-    assert "30-71234567-8" not in _ongs(seeded)
-
-
-@responses.activate
-def test_nacional_409_borra_usuario_bonita(seeded, nacional):
-    mock_bonita_alta_ong()
-    nacional.falla_registro = NacionalError("El CUIT ya está registrado", 409)
-    with seeded() as s:
-        with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
-    assert e.value.status == 409
-    assert "El CUIT ya está registrado" in str(e.value)
-    assert len(_llamadas("DELETE", "/API/identity/user/77")) == 1
-    assert "30-71234567-8" not in _ongs(seeded)
-
-
-@responses.activate
-def test_nacional_4xx_pasa_status_y_detalle(seeded, nacional):
-    mock_bonita_alta_ong()
-    nacional.falla_registro = NacionalError("La contraseña es muy corta", 422)
-    with seeded() as s:
-        with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
-    assert e.value.status == 422
-    assert "La contraseña es muy corta" in str(e.value)
-    assert len(_llamadas("DELETE", "/API/identity/user/77")) == 1
-    assert "30-71234567-8" not in _ongs(seeded)
-
-
-@responses.activate
-def test_nacional_caido_borra_usuario_bonita(seeded, nacional):
-    mock_bonita_alta_ong()
-    nacional.falla_registro = NacionalError("timeout", None)
-    with seeded() as s:
-        with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
-    assert e.value.status == 503
-    assert len(_llamadas("DELETE", "/API/identity/user/77")) == 1
-
-
-@responses.activate
-def test_falla_inventario_avisa_que_quedo_sin_rubros(seeded, nacional):
-    mock_bonita_alta_ong()
-    nacional.falla_inventario = NacionalError("tipo inexistente", 404)
-    with seeded() as s:
-        with pytest.raises(AltaOngError) as e:
-            alta_ong(s, get_settings(), nacional, _datos())
-    assert e.value.status == 502
-    assert "sin rubros" in str(e.value)
-    assert "PUT /ongs/30-71234567-8/inventario" in str(e.value)
-    assert "cuenta de servicio" in str(e.value)
-    assert len(_llamadas("DELETE", "/API/identity/user/77")) == 1
     assert "30-71234567-8" not in _ongs(seeded)

@@ -1,7 +1,9 @@
 """Alta de una ONG de punta a punta contra los sistemas reales: app, Bonita (Studio) y la API Nacional (Render o local).
 
-Registra una ONG nueva por `POST /api/ongs/alta` y comprueba que quedó en los tres sistemas y que sirve para entrar
-en cada uno. **Deja la ONG creada**: la API Nacional no permite borrarla (el usuario de Bonita sí se puede borrar a mano).
+Registra una ONG nueva por `POST /api/ongs/alta` y comprueba que quedó en la app y en Bonita, y que la app **no** la
+registró en la API Nacional (la app nunca llama a la Nacional). Con `--ofertar`, además la ONG se registra en la Nacional
+por su cuenta (`POST /ongs`), el operador nacional declara su inventario y la ONG responde a una emergencia: eso **deja
+la ONG creada en la Nacional**, que no permite borrarla (el usuario de Bonita sí se puede borrar a mano).
 
     cd backend
     python scripts/e2e_alta_ong.py                      # app en http://localhost:8001, Nacional y Bonita según backend/.env
@@ -23,6 +25,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from comun import admin_bonita  # noqa: E402
+from nacional_auth import nacional_get, nacional_pedir  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.integrations.bonita import BonitaClient  # noqa: E402
 
@@ -51,12 +54,9 @@ def main() -> int:
     cuit = f"{cuit_digitos[:2]}-{cuit_digitos[2:10]}-{cuit_digitos[10]}"
     usuario, clave = f"ong.e2e.{marca}", "demo1234"
     cuerpo = {"ong_nombre": f"ONG E2E {marca}", "cuit": cuit_digitos, "nombre": "Representante E2E", "username": usuario,
-              "password": clave, "rubros": [{"tipo_recurso": "FRAZADA", "cantidad_total": 20},
-                                            {"tipo_recurso": "PARAMEDICO", "cantidad_total": 3}]}
+              "password": clave}
 
     print(f"== Alta de {cuerpo['ong_nombre']} ({cuit}, usuario {usuario}) vía {app}")
-    tipos = requests.get(f"{app}/api/ongs/alta/tipos-recurso", timeout=90)
-    check("El catálogo de rubros es público (200)", tipos.status_code == 200 and any(t["codigo"] == "FRAZADA" for t in tipos.json()), tipos.status_code)
 
     r = requests.post(f"{app}/api/ongs/alta", json=cuerpo, timeout=120)
     check("POST /api/ongs/alta → 201 con el CUIT normalizado", r.status_code == 201 and r.json().get("cuit") == cuit, (r.status_code, r.text[:200]))
@@ -85,15 +85,9 @@ def main() -> int:
         print("    ", exc)
     check("Entra a Bonita con la clave de pruebas", entra)
 
-    print("\n== En la API Nacional")
-    nacional = requests.post(f"{cfg.nacional_base_url}/login", json={"username": usuario, "password": clave}, timeout=90)
-    check("Entra a la API Nacional con su clave (JWT)", nacional.status_code == 200 and "access_token" in nacional.json(), (nacional.status_code, nacional.text[:150]))
-    if nacional.status_code == 200:
-        token = {"Authorization": f"Bearer {nacional.json()['access_token']}"}
-        ficha = requests.get(f"{cfg.nacional_base_url}/ongs/{cuit}", headers=token, timeout=60)
-        inv = {i["tipo_recurso"]: i["cantidad_total"] for i in ficha.json().get("inventario", [])} if ficha.status_code == 200 else {}
-        check("Ficha HABILITADA con los rubros declarados", ficha.status_code == 200 and ficha.json().get("estado") == "HABILITADA"
-              and inv == {"FRAZADA": 20, "PARAMEDICO": 3}, (ficha.status_code, inv))
+    print("\n== En la API Nacional (solo lectura, con la cuenta de servicio de los scripts)")
+    ficha = nacional_get(f"{cfg.nacional_base_url}/ongs/{cuit}", timeout=90)
+    check("La app no la registró en la Nacional (GET /ongs/{cuit} → 404)", ficha.status_code == 404, ficha.status_code)
 
     print("\n== Errores")
     rep = requests.post(f"{app}/api/ongs/alta", json=cuerpo, timeout=60)
@@ -103,6 +97,13 @@ def main() -> int:
     check("El intento repetido no dejó otro usuario en Bonita", admin.find_user_id(usuario) == uid)
 
     if args.ofertar and login.status_code == 200:
+        print("\n== La ONG se registra en la Nacional por su cuenta y el operador nacional declara su inventario")
+        alta = requests.post(f"{cfg.nacional_base_url}/ongs", timeout=90, json={
+            "ong_nombre": cuerpo["ong_nombre"], "cuit": cuit, "nombre": cuerpo["nombre"], "username": usuario, "password": clave})
+        check("POST /ongs (público) → 201", alta.status_code == 201, (alta.status_code, alta.text[:150]))
+        inv = nacional_pedir("PUT", f"{cfg.nacional_base_url}/ongs/{cuit}/inventario", timeout=60, json={"items": [
+            {"tipo_recurso": "FRAZADA", "cantidad_total": 20}, {"tipo_recurso": "PARAMEDICO", "cantidad_total": 3}]})
+        check("PUT /ongs/{cuit}/inventario (cuenta de servicio) → 200", inv.status_code == 200, (inv.status_code, inv.text[:150]))
         ofertar(app, cfg, sesion)
 
     print(f"\n{ok}/{total} verificaciones OK")

@@ -6,12 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.catalogo import TIPOS_RECURSO
 from app.core.config import Settings, get_settings
 from app.core.deps import require_role
 from app.core.security import verify_password
 from app.core.labels import ROL_LABEL, TIPO_LABEL
 from app.db import get_db
-from app.integrations.nacional import NacionalClient, get_nacional
 from app.models import Consorcio, Emergencia, Notificacion, Oferta, Ong, Rol, Usuario
 from app.schemas.api import (
     AdjudicarIn,
@@ -23,8 +23,6 @@ from app.schemas.api import (
     EmergenciaIn,
     EmergenciaOut,
     InvitacionIn,
-    InventarioIn,
-    InventarioOngOut,
     LoginIn,
     LoteCantidadIn,
     LoteIn,
@@ -47,7 +45,6 @@ from app.services.emergencias import (
     registrar_emergencia,
     tarea_ong_en_bonita,
 )
-from app.services import inventario
 from app.services.alta_ong import alta_ong
 from app.services.ciclo import adjudicar, decidir
 from app.services.ejecucion import finalizar, monitorear, resumen, validar_cierre
@@ -239,38 +236,9 @@ def api_marcar_leida(
 
 
 @router.get("/tipos-recurso", response_model=list[TipoRecursoOut])
-def api_tipos_recurso(
-    user: Usuario = Depends(require_role()),
-    nacional: NacionalClient = Depends(get_nacional),
-):
-    """Catálogo de recursos del Sistema Nacional, para elegir el tipo de cada lote."""
-    return nacional.tipos_recurso()
-
-
-@router.get("/ong/inventario", response_model=InventarioOngOut)
-def api_ver_inventario(
-    user: Usuario = Depends(require_role(Rol.ONG)),
-    nacional: NacionalClient = Depends(get_nacional),
-):
-    """Certificaciones e inventario de la ONG del usuario, leídos del Sistema Nacional con la cuenta de servicio."""
-    return inventario.ver(nacional, user.ong)
-
-
-@router.put("/ong/inventario", response_model=InventarioOngOut)
-def api_declarar_inventario(
-    body: InventarioIn,
-    user: Usuario = Depends(require_role(Rol.ONG)),
-    nacional: NacionalClient = Depends(get_nacional),
-):
-    """Actualiza el total de cada rubro de la ONG del usuario en el Sistema Nacional (los rubros que no vienen no
-    cambian). 409 si un total queda por debajo de lo comprometido; 422 si un tipo de recurso no existe."""
-    return inventario.declarar(nacional, user.ong, body.rubros)
-
-
-@router.get("/ongs/alta/tipos-recurso", response_model=list[TipoRecursoOut])
-def api_alta_tipos_recurso(nacional: NacionalClient = Depends(get_nacional)):
-    """Catálogo para la pantalla pública de alta de ONG (sin sesión)."""
-    return nacional.tipos_recurso()
+def api_tipos_recurso(user: Usuario = Depends(require_role())):
+    """Catálogo de recursos para elegir el tipo de cada lote (copia local del de la API Nacional: ver app/catalogo.py)."""
+    return TIPOS_RECURSO
 
 
 @router.post("/ongs/alta", response_model=AltaOngOut, status_code=201)
@@ -278,12 +246,10 @@ def api_alta_ong(
     body: AltaOngIn,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    nacional: NacionalClient = Depends(get_nacional),
 ):
-    """Alta pública de una ONG en Bonita, el Sistema Nacional y la app."""
-    usuario = alta_ong(db, settings, nacional, body)
-    return AltaOngOut(ong_nombre=usuario.ong.nombre, cuit=usuario.ong.cuit, username=usuario.username,
-                      rubros=body.rubros)
+    """Alta pública de una ONG en Bonita y en la app. El registro en el Sistema Nacional lo hace la ONG allá."""
+    usuario = alta_ong(db, settings, body)
+    return AltaOngOut(ong_nombre=usuario.ong.nombre, cuit=usuario.ong.cuit, username=usuario.username)
 
 
 @router.post("/emergencias/{emergencia_id}/lotes", response_model=LoteOut, status_code=201)
@@ -292,10 +258,9 @@ def api_crear_lote(
     body: LoteIn,
     user: Usuario = Depends(require_role(Rol.COORDINADOR)),
     db: Session = Depends(get_db),
-    nacional: NacionalClient = Depends(get_nacional),
 ):
     emergencia = _require_visible(db, user, emergencia_id)
-    return agregar_lote(db, emergencia, body, nacional)
+    return agregar_lote(db, emergencia, body)
 
 
 @router.patch("/emergencias/{emergencia_id}/lotes/{lote_id}", response_model=LoteOut)

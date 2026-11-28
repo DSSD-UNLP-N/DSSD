@@ -34,7 +34,7 @@ app/
   services/        # lógica de negocio; los routers solo la llaman
   models/          # modelos SQLAlchemy
   schemas/         # esquemas Pydantic de entrada/salida
-  integrations/    # clientes externos (Bonita, API Nacional)
+  integrations/    # cliente de Bonita (la app no llama a la API Nacional)
 ```
 
 Convención: router → service → models/integrations. Los routers no tocan la BD ni Bonita directamente.
@@ -104,12 +104,9 @@ def lotes(user: Usuario = Depends(require_role(Rol.COORDINADOR))): ...
 
 Sin sesión, `/api/*` responde 401 JSON; con el rol incorrecto, 403. El menú de cada perfil lo arma la SPA (`MENU` en `frontend/src/pages.tsx`).
 
-Alta de ONGs: `POST /api/ongs/alta` (y `GET /api/ongs/alta/tipos-recurso` para el catálogo) son públicos y sirven a la pantalla oculta
-`/alta-ong` del front: crean la ONG en Bonita, en la API Nacional con sus rubros y en la app.
-
-Inventario de la ONG: `GET` y `PUT /api/ong/inventario` (solo rol ONG, pantalla `/inventario`). El inventario vive solo en la API Nacional:
-la app lee la ficha (`GET /ongs/{cuit}`) y declara los rubros (`PUT /ongs/{cuit}/inventario`) con su cuenta de servicio, con el CUIT de la
-ONG del usuario logueado. Bajar un total por debajo de lo comprometido da 409; un tipo de recurso inexistente, 422.
+Alta de ONGs: `POST /api/ongs/alta` es público y sirve a la pantalla oculta `/alta-ong` del front: crea el usuario de la ONG en
+Bonita y en la app, con su CUIT. La app no registra nada en la API Nacional: la ONG se registra allá por su cuenta (`POST /ongs`) y su
+inventario lo declara el operador nacional (`PUT /ongs/{cuit}/inventario`, cuenta de servicio, desde el Swagger de la Nacional).
 
 Consorcios entre ONGs (`app/services/consorcios.py`, panel en la convocatoria): `GET`/`POST /api/emergencias/{id}/consorcios`,
 `POST /api/consorcios/{id}/invitaciones`, `/respuesta`, `/salida`, `DELETE /api/consorcios/{id}` y `GET /api/ongs` (ONGs que se pueden
@@ -124,14 +121,10 @@ suministros adjudicados por mes, consorcios) con los tiempos por etapa que lee d
 
 ## Sistema Nacional (nacional/)
 
-Los lotes se cargan eligiendo un tipo de recurso del catálogo del Sistema Nacional (`nacional/`, otra API; ver su README).
-`app/integrations/nacional.py` es el cliente; si la API no responde, cargar un lote da 503 y no guarda nada. Config en `.env` (`NACIONAL_*`).
-
-La API Nacional exige JWT. La app entra con su cuenta de servicio (`NACIONAL_SERVICE_USERNAME` / `NACIONAL_SERVICE_PASSWORD`, `app-service`),
-no con la de la persona que usa la pantalla: las personas se autentican contra la base de la app (sesión por cookie) y la app ya validó su rol
-antes de llamar a Nacional. El token se pide una vez por proceso y se renueva solo si Nacional contesta 401. Iniciar sesión en la app no
-depende de Nacional. Contra Render (que duerme y tarda en despertar) hace falta un `NACIONAL_TIMEOUT_SECONDS` alto: `.env.nube` ya lo trae.
-Los tests la reemplazan por `FakeNacional` (`tests/conftest.py`).
+**La app nunca llama a la API Nacional: solo Bonita, con sus conectores** (validar, reservar, comprometer, liberar). Los lotes se cargan
+eligiendo un tipo de recurso de `app/catalogo.py`, copia fija del catálogo de la Nacional (`nacional/app/seed.py`); si un código dejara de
+existir allá, la Nacional lo rechaza cuando Bonita valida. Las variables `NACIONAL_*` del `.env` las usan solo los scripts de `scripts/`
+para revisar stock y reservas durante las pruebas.
 
 Ofertas (`app/services/ofertas.py`): la app **no** valida contra el Sistema Nacional (la arquitectura exige que solo Bonita llame a la API
 Nacional): guarda cada versión y, al vencer la ventana, Bonita valida competencia e inventario y reserva. Retirar un lote = reenviar la oferta

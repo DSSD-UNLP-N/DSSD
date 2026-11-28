@@ -6,7 +6,6 @@ from urllib.parse import urlparse
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["SESSION_SECRET"] = "test-secret"
 os.environ["BONITA_BASE_URL"] = "http://bonita.test/bonita"  # nunca pegarle a un Bonita real en los tests
-os.environ["NACIONAL_BASE_URL"] = "http://nacional.test"  # nunca pegarle a una API Nacional real en los tests
 os.environ["SHOW_DEMO_USERS"] = "false"  # que el .env local de cada uno no cambie lo que ven los tests
 
 import pytest  # noqa: E402
@@ -20,7 +19,6 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.core import security  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.db import Base, get_db  # noqa: E402
-from app.integrations.nacional import NacionalError, get_nacional, olvidar_tokens  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
     Emergencia, EstadoOferta, Gravedad, Lote, Municipio, Oferta, OfertaItem, Ong,
@@ -31,17 +29,12 @@ PASSWORD = DEMO_PASSWORD
 BASE = get_settings().bonita_base_url
 CASE = 5151
 CLAVE = {"X-Api-Key": "rescuesync-dev-key"}  # la que manda Bonita a /api/bonita/...
-CRUZ_ROJA, BOMBEROS = "30-54666544-5", "30-68522415-9"  # 4 y 6 paramédicos en el FakeNacional
+CRUZ_ROJA, BOMBEROS = "30-54666544-5", "30-68522415-9"
 PARAMEDICOS = {"recurso": "Paramédico", "tipo_recurso": "PARAMEDICO", "cantidad": 10, "unidad": "personas"}
 
 # El PBKDF2 real tarda ~0,3 s por hash y `seeded` lo paga 6 veces por test (y cada login una más): era la mayor
 # parte del tiempo de la suite. El hash guarda sus iteraciones, así que verificar también usa este valor chico.
 security._ITERATIONS = 1_000
-
-
-@pytest.fixture(autouse=True)
-def _nacional_sin_sesion():
-    olvidar_tokens()
 
 
 @pytest.fixture(autouse=True)
@@ -109,100 +102,13 @@ def fake_bonita():
     return FakeBonita()
 
 
-class FakeNacional:
-    """Sustituye al Sistema Nacional en los tests; el cliente HTTP real se prueba en test_nacional_client.py."""
-
-    TIPOS = [
-        {"codigo": "PARAMEDICO", "nombre": "Paramédico", "categoria": "PERSONAL", "unidad": "personas",
-         "certificacion_requerida": "SALUD_PREHOSP"},
-        {"codigo": "RACION_ALIMENTO", "nombre": "Ración de alimento", "categoria": "INSUMO", "unidad": "raciones",
-         "certificacion_requerida": None},
-        {"codigo": "AGUA_POTABLE", "nombre": "Agua potable", "categoria": "INSUMO", "unidad": "litros",
-         "certificacion_requerida": None},
-    ]
-
-    def __init__(self):
-        self.caido = False
-        # Disponible por (CUIT de la ONG, tipo de recurso): lo mismo que cargan los seeds.
-        self.inventario = {
-            ("30-54666544-5", "PARAMEDICO"): 4,
-            ("30-54666544-5", "RACION_ALIMENTO"): 5000,
-            ("30-68522415-9", "PARAMEDICO"): 6,
-        }
-        self.comprometido = {}  # (CUIT, tipo) -> bloqueado por reservas; no cuenta en `inventario` (disponible)
-        self.ongs_registradas = []  # kwargs de cada llamada a registrar_ong()
-        self.inventarios = {}  # cuit -> items declarados con declarar_inventario()
-        self.falla_registro = None  # NacionalError a lanzar en registrar_ong()
-        self.falla_inventario = None  # NacionalError a lanzar en declarar_inventario()
-
-    def _verificar(self):
-        if self.caido:
-            raise NacionalError("Sistema Nacional caído (simulado)")
-
-    def registrar_ong(self, *, ong_nombre, cuit, nombre, username, password):
-        self._verificar()
-        if self.falla_registro:
-            raise self.falla_registro
-        self.ongs_registradas.append({"ong_nombre": ong_nombre, "cuit": cuit, "nombre": nombre,
-                                      "username": username, "password": password})
-
-    def declarar_inventario(self, cuit, items):
-        """Como la API real: upsert por tipo, 404 si el tipo no existe y 409 si queda por debajo de lo comprometido."""
-        self._verificar()
-        if self.falla_inventario:
-            raise self.falla_inventario
-        codigos = {t["codigo"] for t in self.TIPOS}
-        for i in items:
-            if i["tipo_recurso"] not in codigos:
-                raise NacionalError(f"Tipo de recurso inexistente: {i['tipo_recurso']}", 404)
-            comprometido = self.comprometido.get((cuit, i["tipo_recurso"]), 0)
-            if i["cantidad_total"] < comprometido:
-                raise NacionalError(f"{i['tipo_recurso']}: no se puede declarar {i['cantidad_total']}, "
-                                    f"hay {comprometido} comprometidos", 409)
-        for i in items:
-            clave = (cuit, i["tipo_recurso"])
-            self.inventario[clave] = i["cantidad_total"] - self.comprometido.get(clave, 0)
-        self.inventarios[cuit] = items
-        return items
-
-    def ficha_ong(self, cuit):
-        """GET /ongs/{cuit}: lo que hay en `inventario` (disponible) y `comprometido`, por tipo; 404 si no la conoce."""
-        self._verificar()
-        if not any(c == cuit for c, _ in self.inventario):
-            raise NacionalError("ONG no registrada", 404)
-        tipos = {t["codigo"]: t for t in self.TIPOS}
-        inventario = []
-        for (c, codigo), disponible in sorted(self.inventario.items()):
-            if c != cuit:
-                continue
-            comprometido = self.comprometido.get((c, codigo), 0)
-            inventario.append({
-                "tipo_recurso": codigo, "nombre": tipos[codigo]["nombre"], "unidad": tipos[codigo]["unidad"],
-                "cantidad_total": disponible + comprometido, "cantidad_comprometida": comprometido,
-                "disponible": disponible, "riesgo_permitido": "CRITICO",
-            })
-        return {"cuit": cuit, "nombre": "ONG de prueba", "estado": "HABILITADA", "inventario": inventario,
-                "certificaciones": [{"codigo": "SALUD_PREHOSP", "nombre": "Atención de salud prehospitalaria",
-                                     "riesgo_max": "CRITICO", "vence_el": "2027-10-01", "vigente": True}]}
-
-    def tipos_recurso(self):
-        self._verificar()
-        return self.TIPOS
-
-
 @pytest.fixture
-def nacional():
-    return FakeNacional()
-
-
-@pytest.fixture
-def client(seeded, nacional):
+def client(seeded):
     def _get_db():
         with seeded() as session:
             yield session
 
     app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[get_nacional] = lambda: nacional
     with TestClient(app, follow_redirects=False) as c:
         yield c
     app.dependency_overrides.clear()
@@ -301,8 +207,6 @@ def mock_bonita_alta_ong(usuario_existente=None):
 def body_alta_ong(**kw):
     """Cuerpo de POST /api/ongs/alta para una ONG nueva (Techo Digno)."""
     base = dict(ong_nombre="Techo Digno", cuit="30-71234567-8", nombre="Ana Paz", username="ong.techo",
-                password="secreto123",
-                rubros=[{"tipo_recurso": "PARAMEDICO", "cantidad_total": 4},
-                        {"tipo_recurso": "RACION_ALIMENTO", "cantidad_total": 0}])
+                password="secreto123")
     base.update(kw)
     return base

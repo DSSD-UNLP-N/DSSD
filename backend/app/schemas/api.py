@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -160,74 +160,23 @@ class OfertaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class RubroIn(BaseModel):
-    tipo_recurso: str = Field(min_length=1, max_length=40)
-    cantidad_total: int = Field(ge=0, le=2**31 - 1)  # entero de 32 bits: lo que guarda Postgres en Nacional
-
-
-def _rubros_sin_repetidos(v: list[RubroIn]) -> list[RubroIn]:
-    tipos = [r.tipo_recurso for r in v]
-    if len(set(tipos)) != len(tipos):
-        raise ValueError("No repitas el mismo tipo de recurso")
-    return v
-
-
 class AltaOngIn(BaseModel):
     ong_nombre: str = Field(min_length=2, max_length=120)
     cuit: str = Field(pattern=r"^\d{2}-?\d{8}-?\d$")
     nombre: str = Field(min_length=2, max_length=120)
-    username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9._-]+$")  # lo mismo que exige la API Nacional
+    username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9._-]+$")  # lo mismo que exige la API Nacional para sus usuarios
     password: str = Field(min_length=8, max_length=128)
-    rubros: list[RubroIn] = Field(min_length=1)
 
     @field_validator("ong_nombre", "cuit", "nombre", "username", mode="before")
     @classmethod
     def _recortar(cls, v):
         return v.strip() if isinstance(v, str) else v
 
-    _sin_repetidos = field_validator("rubros")(_rubros_sin_repetidos)
-
 
 class AltaOngOut(BaseModel):
     ong_nombre: str
     cuit: str
     username: str
-    rubros: list[RubroIn]
-
-
-class InventarioIn(BaseModel):
-    # Upsert por tipo de recurso: los tipos que no vienen quedan como están en el Sistema Nacional.
-    rubros: list[RubroIn] = Field(min_length=1)
-
-    _sin_repetidos = field_validator("rubros")(_rubros_sin_repetidos)
-
-
-class CertificacionOngOut(BaseModel):
-    codigo: str
-    nombre: str
-    riesgo_max: str
-    vence_el: date
-    vigente: bool
-
-
-class InventarioItemOut(BaseModel):
-    tipo_recurso: str
-    nombre: str
-    unidad: str
-    cantidad_total: int
-    cantidad_comprometida: int  # bloqueado por reservas y adjudicaciones abiertas
-    disponible: int
-    riesgo_permitido: str | None = None  # null: sin certificación vigente para este recurso
-
-
-class InventarioOngOut(BaseModel):
-    """La ficha de la ONG en el Sistema Nacional (GET /ongs/{cuit})."""
-
-    cuit: str
-    nombre: str
-    estado: str
-    certificaciones: list[CertificacionOngOut]
-    inventario: list[InventarioItemOut]
 
 
 class EmergenciaIn(BaseModel):
@@ -246,7 +195,7 @@ class LoteCantidadIn(BaseModel):
 
 
 class LoteIn(BaseModel):
-    """El recurso se elige del catálogo del Sistema Nacional; el nombre y la unidad salen de ahí."""
+    """El recurso se elige del catálogo (app/catalogo.py); el nombre y la unidad salen de ahí."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 

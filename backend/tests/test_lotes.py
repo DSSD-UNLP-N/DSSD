@@ -94,22 +94,14 @@ def test_tipo_de_recurso_fuera_del_catalogo_no_crea_lote(login, emergencia, seed
         assert s.query(Lote).count() == 0
 
 
-def test_con_el_sistema_nacional_caido_no_se_crea_el_lote(login, emergencia, seeded, nacional):
-    nacional.caido = True
-    r = login("coordinador.regional").post(_lotes(emergencia), json=LOTE)
-    assert r.status_code == 503 and "Sistema Nacional no responde" in r.json()["detail"]
-    with seeded() as s:
-        assert s.query(Lote).count() == 0
-
-
-def test_el_catalogo_llega_a_la_spa_por_la_api_local(login, client, nacional):
+def test_el_catalogo_es_local_y_llega_a_la_spa_por_la_api(login, client):
+    """La app no consulta el catálogo a la API Nacional (solo Bonita la llama): sale de app/catalogo.py."""
     assert client.get("/api/tipos-recurso").status_code == 401  # sin sesión
-    c = login("coordinador.regional")
-    r = c.get("/api/tipos-recurso")
+    r = login("coordinador.regional").get("/api/tipos-recurso")
     assert r.status_code == 200
-    assert {t["codigo"] for t in r.json()} == {"PARAMEDICO", "RACION_ALIMENTO", "AGUA_POTABLE"}
-    nacional.caido = True
-    assert c.get("/api/tipos-recurso").status_code == 503
+    codigos = {t["codigo"] for t in r.json()}
+    assert {"PARAMEDICO", "RACION_ALIMENTO", "AGUA_POTABLE", "FRAZADA", "GENERADOR"} <= codigos
+    assert len(codigos) == 11
 
 
 def test_lote_de_apoyo(login, emergencia, seeded):
