@@ -30,7 +30,6 @@ const MENU: Record<Rol, { title: string; to: string; hint: string }[]> = {
   ],
   ONG: [
     { title: "Convocatorias abiertas", to: "/emergencias", hint: "Cargar ofertas de ayuda" },
-    { title: "Mi inventario", to: "/inventario", hint: "Recursos y certificaciones en el Sistema Nacional" },
   ],
   AUDITOR: [
     { title: "Dashboard de indicadores", to: "/indicadores", hint: "Métricas de la app y tiempos de Bonita" },
@@ -567,54 +566,21 @@ export function NuevaEmergenciaPage() {
   );
 }
 
-type RubroRow = { key: number; tipo: string; cantidad: string };
-
 export function AltaOngPage() {
-  const [tipos, setTipos] = useState<TipoRecurso[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [nextKey, setNextKey] = useState(1);
-  const [rows, setRows] = useState<RubroRow[]>([{ key: 0, tipo: "", cantidad: "0" }]);
-
-  useEffect(() => {
-    void api
-      .tiposRecursoAlta()
-      .then(setTipos)
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo cargar el catálogo"));
-  }, []);
-
-  function updateRow(key: number, patch: Partial<RubroRow>) {
-    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  }
-
-  function addRow() {
-    setRows((rs) => [...rs, { key: nextKey, tipo: "", cantidad: "0" }]);
-    setNextKey((k) => k + 1);
-  }
-
-  function removeRow(key: number) {
-    setRows((rs) => (rs.length > 1 ? rs.filter((r) => r.key !== key) : rs));
-  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
-    if (rows.some((r) => !r.tipo)) {
-      setError("Elegí un tipo de recurso en cada rubro.");
-      return;
-    }
     const body: AltaOngIn = {
       ong_nombre: String(fd.get("ong_nombre")).trim(),
       cuit: String(fd.get("cuit")).trim(),
       nombre: String(fd.get("nombre")).trim(),
       username: String(fd.get("username")).trim(),
       password: String(fd.get("password")),
-      rubros: rows.map((r) => ({
-        tipo_recurso: r.tipo,
-        cantidad_total: Math.max(0, Math.floor(Number(r.cantidad) || 0)),
-      })),
     };
     setBusy(true);
     setError(null);
@@ -622,8 +588,6 @@ export function AltaOngPage() {
       await api.altaOng(body);
       setOk(true);
       form.reset();
-      setRows([{ key: nextKey, tipo: "", cantidad: "0" }]);
-      setNextKey((k) => k + 1);
     } catch (err) {
       setOk(false);
       setError(err instanceof Error ? err.message : "Error al registrar la ONG");
@@ -640,7 +604,7 @@ export function AltaOngPage() {
           label="Ir al ingreso"
           kicker="ONG"
           title="Alta de ONG"
-          lede="Registrá tu organización y declará los rubros con los que cuenta para responder a emergencias."
+          lede="Registrá tu organización para responder a convocatorias. Tus certificaciones e inventario se registran en el Sistema Nacional, con el mismo CUIT."
         />
         {ok && (
           <div className="alert ok">
@@ -681,53 +645,6 @@ export function AltaOngPage() {
                   required
                 />
               </div>
-            </div>
-            <h3>Rubros</h3>
-            {rows.map((r, i) => (
-              <div className="field-row two" key={r.key}>
-                <div className="field">
-                  <label htmlFor={`rubro-${r.key}`}>Tipo de recurso</label>
-                  <select
-                    id={`rubro-${r.key}`}
-                    value={r.tipo}
-                    onChange={(e) => updateRow(r.key, { tipo: e.target.value })}
-                    required
-                  >
-                    <option value="">Elegí un tipo</option>
-                    {tipos.map((t) => (
-                      <option
-                        key={t.codigo}
-                        value={t.codigo}
-                        disabled={rows.some((o) => o.key !== r.key && o.tipo === t.codigo)}
-                      >
-                        {t.nombre} ({t.unidad})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor={`cant-${r.key}`}>Cantidad total</label>
-                  <input
-                    id={`cant-${r.key}`}
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={r.cantidad}
-                    onChange={(e) => updateRow(r.key, { cantidad: e.target.value })}
-                    required
-                  />
-                  {rows.length > 1 && (
-                    <button className="btn btn-ghost" type="button" onClick={() => removeRow(r.key)}>
-                      Quitar rubro {i + 1}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-            <div className="form-actions">
-              <button className="btn btn-ghost" type="button" onClick={addRow} disabled={rows.length >= tipos.length}>
-                Agregar rubro
-              </button>
             </div>
             <div className="form-actions">
               <button className="btn btn-primary" disabled={busy}>

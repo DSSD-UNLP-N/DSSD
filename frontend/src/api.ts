@@ -31,14 +31,12 @@ export type AltaOngIn = {
   nombre: string;
   username: string;
   password: string;
-  rubros: { tipo_recurso: string; cantidad_total: number }[];
 };
 
 export type AltaOngOut = {
   ong_nombre: string;
   cuit: string;
   username: string;
-  rubros: { tipo_recurso: string; cantidad_total: number }[];
 };
 
 export type Emergencia = {
@@ -179,23 +177,6 @@ export type Reporte = {
 export const exportCsvUrl = (bloque: string, desde: string, hasta: string) =>
   `/api/indicadores/export.csv?${new URLSearchParams({ bloque, desde, hasta })}`;
 
-// Ficha de la ONG en el Sistema Nacional (GET/PUT /api/ong/inventario).
-export type InventarioOng = {
-  cuit: string;
-  nombre: string;
-  estado: string;
-  certificaciones: { codigo: string; nombre: string; riesgo_max: string; vence_el: string; vigente: boolean }[];
-  inventario: {
-    tipo_recurso: string;
-    nombre: string;
-    unidad: string;
-    cantidad_total: number;
-    cantidad_comprometida: number;
-    disponible: number;
-    riesgo_permitido: string | null;
-  }[];
-};
-
 export type MiembroConsorcio = {
   ong_id: number;
   ong_nombre: string;
@@ -252,8 +233,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
-const put = <T>(path: string, body: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(body) });
-
 // /api/meta no cambia en la sesión: una sola petición compartida; si falla, la próxima llamada reintenta.
 let metaPromise: Promise<Meta> | null = null;
 
@@ -271,7 +250,6 @@ export const api = {
   createEmergencia: (body: { tipo: string; nivel_gravedad: string; zona_afectada: string; descripcion: string }) =>
     post<Emergencia>("/api/emergencias", body),
   tiposRecurso: () => request<TipoRecurso[]>("/api/tipos-recurso"),
-  tiposRecursoAlta: () => request<TipoRecurso[]>("/api/ongs/alta/tipos-recurso"),
   altaOng: (body: AltaOngIn) => post<AltaOngOut>("/api/ongs/alta", body),
   cambiarCantidadLote: (id: number, loteId: number, cantidad: number) =>
     request<Lote>(`/api/emergencias/${id}/lotes/${loteId}`, { method: "PATCH", body: JSON.stringify({ cantidad }) }),
@@ -288,9 +266,6 @@ export const api = {
   validarCierre: (id: number) => post<Emergencia>(`/api/emergencias/${id}/validar-cierre`),
   indicadores: (desde: string, hasta: string) =>
     request<Reporte>(`/api/indicadores?${new URLSearchParams({ desde, hasta })}`),
-  inventario: () => request<InventarioOng>("/api/ong/inventario"),
-  declararInventario: (rubros: { tipo_recurso: string; cantidad_total: number }[]) =>
-    put<InventarioOng>("/api/ong/inventario", { rubros }),
   notificaciones: () => request<Notificacion[]>("/api/notificaciones"),
   marcarLeida: (id: number) => post<Notificacion>(`/api/notificaciones/${id}/leida`),
   listOfertas: (id: number) => request<Oferta[]>(`/api/emergencias/${id}/ofertas`),

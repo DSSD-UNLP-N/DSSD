@@ -6,7 +6,7 @@ URL = "/api/ongs/alta"
 
 
 @responses.activate
-def test_alta_sin_sesion_201(client, seeded, nacional):
+def test_alta_sin_sesion_201(client, seeded):
     mock_bonita_alta_ong()
     r = client.post(URL, json=body_alta_ong())
     assert r.status_code == 201
@@ -17,41 +17,26 @@ def test_alta_sin_sesion_201(client, seeded, nacional):
 
 
 @responses.activate
-def test_alta_recorta_espacios(client, seeded, nacional):
+def test_alta_recorta_espacios(client, seeded):
     mock_bonita_alta_ong()
     r = client.post(URL, json=body_alta_ong(username="  ong.caritas "))
     assert r.status_code == 201
-    assert nacional.ongs_registradas[0]["username"] == "ong.caritas"
+    assert r.json()["username"] == "ong.caritas"
 
 
-def test_alta_rubros_repetidos_422(client, seeded, nacional):
-    rubros = [{"tipo_recurso": "PARAMEDICO", "cantidad_total": 1}] * 2
-    assert client.post(URL, json=body_alta_ong(rubros=rubros)).status_code == 422
-
-
-def test_alta_sin_rubros_422(client, seeded, nacional):
-    assert client.post(URL, json=body_alta_ong(rubros=[])).status_code == 422
-
-
-def test_alta_cantidad_negativa_422(client, seeded, nacional):
-    rubros = [{"tipo_recurso": "PARAMEDICO", "cantidad_total": -1}]
-    assert client.post(URL, json=body_alta_ong(rubros=rubros)).status_code == 422
-
-
-def test_alta_duplicado_409_detail_en_espanol(client, seeded, nacional):
+def test_alta_duplicado_409_detail_en_espanol(client, seeded):
     r = client.post(URL, json=body_alta_ong(username="ong.cruzroja"))
     assert r.status_code == 409
     assert "ya está registrado" in r.json()["detail"]
 
 
-def test_tipos_recurso_publico(client, seeded, nacional):
-    r = client.get(f"{URL}/tipos-recurso")
-    assert r.status_code == 200
-    assert "PARAMEDICO" in [t["codigo"] for t in r.json()]
-    nacional.caido = True
-    assert client.get(f"{URL}/tipos-recurso").status_code == 503
+def test_ya_no_hay_catalogo_publico_ni_inventario(client, seeded, login):
+    """La app dejó de leer y declarar en la API Nacional: esas rutas no existen más."""
+    assert client.get(f"{URL}/tipos-recurso").status_code in (404, 405)
+    login("ong.cruzroja")
+    assert client.get("/api/ong/inventario").status_code == 404
 
 
-def test_alta_username_con_caracteres_que_la_api_nacional_rechaza_422(client, seeded, nacional):
+def test_alta_username_con_caracteres_que_la_api_nacional_rechaza_422(client, seeded):
     for username in ("ana paz", "ana@mail", "ñandú"):
         assert client.post(URL, json=body_alta_ong(username=username)).status_code == 422, username

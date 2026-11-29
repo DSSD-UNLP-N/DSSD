@@ -14,14 +14,13 @@ from app.seed import DEMO_PASSWORD
 
 
 # ---------------------------------------------------------------------------
-# Fixture: cliente HTTP con overrides de DB, Nacional y Bonita
+# Fixture: cliente HTTP con overrides de DB y Bonita
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def indicadores_client(seeded, fake_bonita, nacional):
+def indicadores_client(seeded, fake_bonita):
     from app.core.deps import get_bonita_lectura
     from app.db import get_db
-    from app.integrations.nacional import get_nacional
     from app.main import app
     from fastapi.testclient import TestClient
 
@@ -30,7 +29,6 @@ def indicadores_client(seeded, fake_bonita, nacional):
             yield session
 
     app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[get_nacional] = lambda: nacional
     app.dependency_overrides[get_bonita_lectura] = lambda: fake_bonita
     with TestClient(app, follow_redirects=False) as c:
         yield c
@@ -93,12 +91,11 @@ def test_municipio_inexistente_da_vacio(indicadores_client):
     assert body["finalizadas"] == []
 
 
-def test_bonita_caido_degrada_solo_tiempos(seeded, nacional):
+def test_bonita_caido_degrada_solo_tiempos(seeded):
     """Cuando get_bonita_lectura no puede conectar (devuelve None), el reporte sigue siendo 200
     con tiempos.disponible=False y el resto de los bloques intactos."""
     from app.core.deps import get_bonita_lectura
     from app.db import get_db
-    from app.integrations.nacional import get_nacional
     from app.main import app
     from fastapi.testclient import TestClient
 
@@ -108,7 +105,6 @@ def test_bonita_caido_degrada_solo_tiempos(seeded, nacional):
 
     # None simula que get_bonita_lectura no pudo hacer login (Bonita caído)
     app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[get_nacional] = lambda: nacional
     app.dependency_overrides[get_bonita_lectura] = lambda: None
 
     with TestClient(app, follow_redirects=False) as c:

@@ -1,7 +1,8 @@
-"""Alta de una ONG en los tres sistemas: Bonita (usuario + membresía), API Nacional (ONG + inventario) y la app.
+"""Alta de una ONG en Bonita (usuario + membresía) y en la app.
 
-El orden evita dejar cosas a medias: lo único que no se puede deshacer es el registro en la API Nacional, así que
-lo local se crea al final y el usuario de Bonita se borra si algo falla después de crearlo.
+La app no llama a la API Nacional: la ONG se registra en el Sistema Nacional por su cuenta (POST /ongs) y su
+inventario lo declara el operador nacional. Acá solo se guarda el CUIT, que es lo que Bonita le manda a la Nacional
+al validar las ofertas. Lo local se crea al final y el usuario de Bonita se borra si eso falla.
 """
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.security import hash_password
 from app.integrations.bonita import BonitaClient, BonitaError, bonita_login
-from app.integrations.nacional import NACIONAL_CAIDO, NacionalClient, NacionalError
 from app.models import Ong, Rol, Usuario
 from app.schemas.api import AltaOngIn
 from app.services import ServicioError
@@ -60,7 +60,7 @@ def _crear_en_bonita(settings: Settings, datos: AltaOngIn) -> tuple[BonitaClient
     return bonita, user_id
 
 
-def alta_ong(db: Session, settings: Settings, nacional: NacionalClient, datos: AltaOngIn) -> Usuario:
+def alta_ong(db: Session, settings: Settings, datos: AltaOngIn) -> Usuario:
     cuit = normalizar_cuit(datos.cuit)
 
     existe = db.scalar(select(Ong.id).where(or_(Ong.nombre == datos.ong_nombre, Ong.cuit == cuit)))
@@ -68,23 +68,6 @@ def alta_ong(db: Session, settings: Settings, nacional: NacionalClient, datos: A
         raise AltaOngError("La ONG o el usuario ya está registrado", 409)
 
     bonita, user_id = _crear_en_bonita(settings, datos)
-
-    try:
-        nacional.registrar_ong(ong_nombre=datos.ong_nombre, cuit=cuit, nombre=datos.nombre,
-                               username=datos.username, password=datos.password)
-    except NacionalError as exc:
-        _borrar_usuario_bonita(bonita, user_id)
-        if exc.status is not None and 400 <= exc.status < 500:
-            raise AltaOngError(str(exc), exc.status) from exc  # 409 y reglas de validación: se informa el detalle
-        raise AltaOngError(NACIONAL_CAIDO, 503) from exc
-
-    try:
-        nacional.declarar_inventario(cuit, [r.model_dump() for r in datos.rubros])
-    except NacionalError as exc:
-        _borrar_usuario_bonita(bonita, user_id)
-        raise AltaOngError(
-            "La ONG quedó registrada en el Sistema Nacional pero sin rubros: completalos desde Swagger con "
-            f"PUT /ongs/{cuit}/inventario (con una cuenta de servicio).", 502) from exc
 
     try:
         ong = Ong(nombre=datos.ong_nombre, cuit=cuit)
@@ -95,5 +78,5 @@ def alta_ong(db: Session, settings: Settings, nacional: NacionalClient, datos: A
     except IntegrityError as exc:
         db.rollback()
         _borrar_usuario_bonita(bonita, user_id)
-        raise AltaOngError("La ONG quedó registrada en el Sistema Nacional pero ya existe en la app.", 409) from exc
+        raise AltaOngError("La ONG o el usuario ya está registrado", 409) from exc
     return usuario

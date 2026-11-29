@@ -54,7 +54,7 @@ def _variable_seteada(nombre):
 # --- decisión del Coordinador ---
 
 @responses.activate
-def test_parcial_sigue_con_lo_reservado(login, seeded, nacional, evaluada):
+def test_parcial_sigue_con_lo_reservado(login, seeded, evaluada):
     emergencia_id, _ = evaluada
     mock_tarea(TAREA_EVALUAR)
 
@@ -66,10 +66,9 @@ def test_parcial_sigue_con_lo_reservado(login, seeded, nacional, evaluada):
 
 
 @responses.activate
-def test_reformular_retira_las_ofertas_y_empieza_otra_ronda_sin_llamar_a_la_nacional(login, seeded, nacional, evaluada):
+def test_reformular_retira_las_ofertas_y_empieza_otra_ronda_sin_llamar_a_la_nacional(login, seeded, evaluada):
     emergencia_id, lote = evaluada
     mock_tarea(TAREA_EVALUAR)
-    nacional.caido = True  # las reservas las libera Bonita: la app no toca la API Nacional
 
     r = login("coordinador.regional").post(f"/api/emergencias/{emergencia_id}/decision", json={"decision": "REFORMULAR"})
 
@@ -101,10 +100,9 @@ def _mock_reabrir(publicar_aparece=True):
 
 
 @responses.activate
-def test_reabrir_conserva_lotes_y_ofertas_y_vuelve_a_publicar_sin_llamar_a_la_nacional(login, seeded, nacional, evaluada):
+def test_reabrir_conserva_lotes_y_ofertas_y_vuelve_a_publicar_sin_llamar_a_la_nacional(login, seeded, evaluada):
     emergencia_id, lote = evaluada
     _mock_reabrir()
-    nacional.caido = True  # la liberación la hace Bonita
     ventana = _ventana()
 
     r = login("coordinador.regional").post(f"/api/emergencias/{emergencia_id}/decision",
@@ -136,7 +134,7 @@ def test_reabrir_sin_ventana_o_con_ventana_pasada_no_toca_bonita(login, evaluada
 
 @responses.activate
 def test_reabrir_si_bonita_no_llega_a_publicar_queda_registrada_para_publicar_a_mano(
-        login, seeded, nacional, evaluada, monkeypatch):
+        login, seeded, evaluada, monkeypatch):
     emergencia_id, _ = evaluada
     _mock_reabrir(publicar_aparece=False)
     monkeypatch.setattr("app.services.ciclo.ESPERA_PUBLICAR", 1)
@@ -152,7 +150,7 @@ def test_reabrir_si_bonita_no_llega_a_publicar_queda_registrada_para_publicar_a_
 
 
 @responses.activate
-def test_un_lote_con_ofertas_en_el_historial_no_se_puede_borrar(login, seeded, nacional, evaluada):
+def test_un_lote_con_ofertas_en_el_historial_no_se_puede_borrar(login, seeded, evaluada):
     emergencia_id, lote = evaluada
     mock_tarea(TAREA_EVALUAR)
     c = login("coordinador.regional")
@@ -164,7 +162,7 @@ def test_un_lote_con_ofertas_en_el_historial_no_se_puede_borrar(login, seeded, n
 
 
 @responses.activate
-def test_al_reformular_se_ajusta_la_cantidad_del_lote_con_historial(login, seeded, nacional, evaluada):
+def test_al_reformular_se_ajusta_la_cantidad_del_lote_con_historial(login, seeded, evaluada):
     """Pauta de la cátedra: reformular = ajustar necesidades/cantidades y relanzar."""
     emergencia_id, lote = evaluada
     mock_tarea(TAREA_EVALUAR)
@@ -198,7 +196,7 @@ def test_no_se_decide_fuera_de_la_evaluacion_ni_con_la_cobertura_completa(login,
 
 
 @responses.activate
-def test_si_bonita_no_tiene_la_tarea_pendiente_no_cambia_nada(login, seeded, nacional, evaluada):
+def test_si_bonita_no_tiene_la_tarea_pendiente_no_cambia_nada(login, seeded, evaluada):
     emergencia_id, _ = evaluada
     mock_tarea("Otra tarea")
 

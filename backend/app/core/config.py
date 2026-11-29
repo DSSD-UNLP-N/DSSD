@@ -21,10 +21,11 @@ class Settings(BaseSettings):
     bonita_test_password: str = "bpm"
     # La primera llamada tras un rato sin uso tarda varios segundos (arranque en frío del motor).
     bonita_timeout_seconds: float = 10.0
-    # Sistema Nacional (nacional/): catálogo de recursos y validación de ofertas.
+    # API Nacional: la app NO la llama (solo Bonita). Estos valores los usan únicamente los scripts de verificación
+    # de backend/scripts/, para revisar stock y reservas mientras corren los escenarios.
     nacional_base_url: str = "http://localhost:8002"
     nacional_timeout_seconds: float = 5.0
-    # Cuenta de servicio con la que la app entra a la API Nacional (JWT). Vacío = sin token.
+    # Cuenta de servicio con la que los scripts consultan la API Nacional (JWT).
     nacional_service_username: str = "app-service"
     nacional_service_password: str = "change-me-app"
     # Clave compartida con los conectores de Bonita (cabecera X-Api-Key en /api/bonita/*).
