@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.integrations.nacional import NacionalError
 from app.models import EstadoEmergencia
 from app.routers import api
 from app.services.alta_ong import AltaOngError
@@ -18,7 +17,6 @@ from app.services.ofertas import OfertaError
 from tests.conftest import body_alta_ong as _alta_ong, crear_emergencia
 
 MENSAJE = "mensaje del servicio"
-NACIONAL_CAIDO = "El Sistema Nacional no responde; probá de nuevo en un momento."
 FUTURO = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
 EMERGENCIA = {"tipo": "inundacion", "nivel_gravedad": "ALTO", "zona_afectada": "Centro", "descripcion": "d"}
 
@@ -35,8 +33,6 @@ CASOS = [
      AltaEmergenciaError(MENSAJE), 502, MENSAJE),
     ("decidir", "coordinador.regional", "post", "/api/emergencias/{id}/decision", {"decision": "PARCIAL"},
      CicloError(MENSAJE, 409), 409, MENSAJE),
-    ("decidir", "coordinador.regional", "post", "/api/emergencias/{id}/decision", {"decision": "PARCIAL"},
-     NacionalError("caído"), 503, NACIONAL_CAIDO),
     ("adjudicar", "operador.municipal", "post", "/api/emergencias/{id}/adjudicar", {"cuits": ["30-54666544-5"]},
      CicloError(MENSAJE, 400), 400, MENSAJE),
     ("monitorear", "coordinador.regional", "post", "/api/emergencias/{id}/monitorear", None,
@@ -49,16 +45,12 @@ CASOS = [
      AltaOngError(MENSAJE, 409), 409, MENSAJE),
     ("agregar_lote", "coordinador.regional", "post", "/api/emergencias/{id}/lotes",
      {"tipo_recurso": "PARAMEDICO", "cantidad": 3}, LoteError(MENSAJE), 400, MENSAJE),
-    ("agregar_lote", "coordinador.regional", "post", "/api/emergencias/{id}/lotes",
-     {"tipo_recurso": "PARAMEDICO", "cantidad": 3}, NacionalError("caído"), 503, NACIONAL_CAIDO),
     ("borrar_lote", "coordinador.regional", "delete", "/api/emergencias/{id}/lotes/1", None,
      LoteError(MENSAJE), 400, MENSAJE),
     ("publicar_convocatoria", "coordinador.regional", "post", "/api/emergencias/{id}/publicar",
      {"ventana_fin": FUTURO}, PublicacionError(MENSAJE), 400, MENSAJE),
     ("publicar_oferta", "ong.cruzroja", "post", "/api/emergencias/{id}/ofertas",
      {"items": [{"lote_id": 1, "recurso": "Paramédico", "cantidad": 1}]}, OfertaError(MENSAJE), 400, MENSAJE),
-    ("publicar_oferta", "ong.cruzroja", "post", "/api/emergencias/{id}/ofertas",
-     {"items": [{"lote_id": 1, "recurso": "Paramédico", "cantidad": 1}]}, NacionalError("caído"), 503, NACIONAL_CAIDO),
 ]
 
 
@@ -77,11 +69,3 @@ def test_cada_error_de_servicio_llega_con_su_codigo_y_mensaje(
 
     assert r.status_code == codigo
     assert r.json() == {"detail": mensaje}
-
-
-@pytest.mark.parametrize("ruta", ["/api/tipos-recurso", "/api/ongs/alta/tipos-recurso"])
-def test_catalogo_con_el_sistema_nacional_caido(login, nacional, ruta):
-    nacional.caido = True
-    r = login("coordinador.regional").get(ruta)
-    assert r.status_code == 503
-    assert r.json() == {"detail": NACIONAL_CAIDO}

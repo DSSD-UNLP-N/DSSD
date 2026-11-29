@@ -13,9 +13,9 @@ import requests
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.catalogo import tipo_recurso
 from app.core.config import Settings
 from app.integrations.bonita import BonitaError, bonita_login
-from app.integrations.nacional import NacionalClient
 from app.models import Emergencia, EstadoEmergencia, Lote, OfertaItem, Usuario
 from app.schemas.api import LoteIn
 from app.services import ServicioError
@@ -37,10 +37,9 @@ def _editable(emergencia: Emergencia) -> None:
         raise LoteError("La convocatoria ya está publicada: los lotes no se pueden modificar.")
 
 
-def agregar_lote(db: Session, emergencia: Emergencia, datos: LoteIn, nacional: NacionalClient) -> Lote:
-    """Lanza NacionalError si el catálogo no responde (main.py lo traduce a 503)."""
+def agregar_lote(db: Session, emergencia: Emergencia, datos: LoteIn) -> Lote:
     _editable(emergencia)
-    tipo = next((t for t in nacional.tipos_recurso() if t["codigo"] == datos.tipo_recurso), None)
+    tipo = tipo_recurso(datos.tipo_recurso)
     if tipo is None:
         raise LoteError(f"Tipo de recurso inexistente: {datos.tipo_recurso}.")
     lote = Lote(

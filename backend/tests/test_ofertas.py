@@ -110,9 +110,8 @@ def test_fechas_salen_con_zona_utc(api_login, abierta):
 # --- sin validación en la app ------------------------------------------------
 # La app nunca llama a la API Nacional: el inventario y la competencia los valida Bonita al vencer la ventana.
 
-def test_ofertar_no_consulta_a_la_api_nacional_ni_pone_tope(api_login, seeded, nacional):
+def test_ofertar_no_consulta_a_la_api_nacional_ni_pone_tope(api_login, seeded):
     em, (lote,) = _emergencia(seeded, ("PARAMEDICO", 20))
-    nacional.caido = True  # si la app la llamara, respondería 503
     r = _ofrecer(api_login("ong.cruzroja"), em, (lote, 10))  # tiene 4: lo resuelve la evaluación de Bonita
     assert r.status_code == 201 and r.json()["version_actual"] == 1
 
@@ -143,11 +142,10 @@ def test_retirar_toda_la_oferta(api_login, seeded):
     assert oferta["retirada"] is True
 
 
-def test_retirar_no_depende_del_sistema_nacional(api_login, seeded, nacional):
+def test_retirar_no_depende_del_sistema_nacional(api_login, seeded):
     em, (lote,) = _emergencia(seeded, ("PARAMEDICO", 10))
     c = api_login("ong.cruzroja")
     _ofrecer(c, em, (lote, 2))
-    nacional.caido = True
     r = _ofrecer(c, em)
     assert r.status_code == 201 and r.json()["retirada"] is True
 
